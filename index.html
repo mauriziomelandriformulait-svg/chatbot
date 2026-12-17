@@ -260,8 +260,10 @@
 
     <script>
         // CONFIGURAZIONE
-        const OLLAMA_URL = 'http://PCF-MELANDRIM.local:11434/api/generate';
-        const MODEL = 'qwen2.5:7b';
+        // Incolla qui il Production Chat URL del nodo Chat Trigger.
+        const N8N_URL = 'http://localhost:5678/webhook/INSERISCI-ID/chat';
+        const newSession = () => globalThis.crypto?.randomUUID?.() ?? (Date.now().toString(36) + Math.random().toString(36).slice(2));
+        let sessionId = newSession();
 
         const chatMessages = document.getElementById('chatMessages');
         const userInput = document.getElementById('userInput');
@@ -291,6 +293,10 @@
         }
 
         async function sendMessage() {
+            if (N8N_URL.includes('INSERISCI-ID')) {
+                addMessage('Configura il Production Chat URL nel file HTML.', 'error-msg');
+                return;
+            }
             const message = userInput.value.trim();
             if (!message) return;
 
@@ -311,34 +317,37 @@
             abortController = new AbortController();
 
             try {
-                const response = await fetch(OLLAMA_URL, {
+                const response = await fetch(N8N_URL, {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
                     },
                     signal: abortController.signal,
                     body: JSON.stringify({
-                        model: MODEL,
-                        prompt: message,
-                        stream: false
+                        action: 'sendMessage',
+                        sessionId: sessionId,
+                        chatInput: message
                     })
                 });
 
                 if (!response.ok) {
-                    throw new Error('Errore di connessione con Ollama');
+                    throw new Error('n8n: HTTP ' + response.status + ' - verifica URL e pubblicazione del workflow');
                 }
 
                 const data = await response.json();
                 
                 // Rimuovi caricamento e mostra risposta
                 removeMessage(loadingId);
-                addMessage(data.response, 'bot');
+                const result = Array.isArray(data) ? data[0] : data;
+                const answer = typeof result === 'string' ? result : (result?.output ?? result?.text);
+                if (typeof answer !== 'string') throw new Error('Risposta n8n senza campo text/output');
+                addMessage(answer, 'bot');
 
             } catch (error) {
                 removeMessage(loadingId);
                 
                 if (error.name === 'AbortError') {
-                    addMessage('⏹ Generazione interrotta dall\'utente.', 'stopped');
+                    addMessage('⏹ Attesa interrotta. Il workflow potrebbe essere ancora in esecuzione.', 'stopped');
                 } else {
                     addMessage('❌ Errore: ' + error.message, 'error-msg');
                     console.error(error);
@@ -370,6 +379,8 @@
         }
 
         function clearChat() {
+            if (isGenerating) return;
+            sessionId = newSession();
             // Mantiene solo il messaggio di benvenuto del bot
             chatMessages.innerHTML = '<div class="message bot">Ciao! Mi faccio in DUE per te. Come posso aiutarti?</div>';
             userInput.focus();
